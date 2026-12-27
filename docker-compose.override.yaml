@@ -1,0 +1,85 @@
+# 1Claw self-hosted setup. Docker Compose merges this file into
+# docker-compose.yaml automatically, so the upstream file stays untouched.
+# Every value comes from .env (see selfhost/env.example).
+services:
+  postiz:
+    # Pinned: upgrade on purpose by changing POSTIZ_VERSION, never on a restart
+    image: ghcr.io/gitroomhq/postiz-app:${POSTIZ_VERSION:-v2.31.0}
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?run selfhost/setup.sh first}
+      # The first account can always be created, registration closes after it
+      DISABLE_REGISTRATION: 'true'
+      # POST /public/v1/posts requests per hour. The stock 30 is too low to
+      # queue two weeks of videos in one go
+      API_LIMIT: ${API_LIMIT:-500}
+
+      # Local storage serves media from http://localhost, which the SSRF guard
+      # blocks when a post publishes. setup.sh turns the guard off for local
+      # storage only; set it to false after moving to R2.
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER:-local}
+      DISABLE_SSRF_PROTECTION: ${DISABLE_SSRF_PROTECTION:-false}
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
+      CLOUDFLARE_ACCESS_KEY: ${CLOUDFLARE_ACCESS_KEY:-}
+      CLOUDFLARE_SECRET_ACCESS_KEY: ${CLOUDFLARE_SECRET_ACCESS_KEY:-}
+      CLOUDFLARE_BUCKETNAME: ${CLOUDFLARE_BUCKETNAME:-}
+      CLOUDFLARE_BUCKET_URL: ${CLOUDFLARE_BUCKET_URL:-}
+      CLOUDFLARE_REGION: ${CLOUDFLARE_REGION:-auto}
+
+      X_API_KEY: ${X_API_KEY:-}
+      X_API_SECRET: ${X_API_SECRET:-}
+      X_OAUTH_VERSION: ${X_OAUTH_VERSION:-}
+      X_CLIENT_ID: ${X_CLIENT_ID:-}
+      X_CLIENT_SECRET: ${X_CLIENT_SECRET:-}
+      # Any value removes links from X posts, which X bills at a higher price
+      STRIP_LINKS_FROM_X_POSTS: ${STRIP_LINKS_FROM_X_POSTS:-}
+      LINKEDIN_CLIENT_ID: ${LINKEDIN_CLIENT_ID:-}
+      LINKEDIN_CLIENT_SECRET: ${LINKEDIN_CLIENT_SECRET:-}
+      YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}
+      YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET:-}
+      TIKTOK_CLIENT_ID: ${TIKTOK_CLIENT_ID:-}
+      TIKTOK_CLIENT_SECRET: ${TIKTOK_CLIENT_SECRET:-}
+      INSTAGRAM_APP_ID: ${INSTAGRAM_APP_ID:-}
+      INSTAGRAM_APP_SECRET: ${INSTAGRAM_APP_SECRET:-}
+      FACEBOOK_APP_ID: ${FACEBOOK_APP_ID:-}
+      FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
+      THREADS_APP_ID: ${THREADS_APP_ID:-}
+      THREADS_APP_SECRET: ${THREADS_APP_SECRET:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    # Media URLs are http://localhost:4007/uploads/..., and Postiz reads them
+    # back from inside the container, so nginx has to answer on 4007 there too
+    command:
+      - sh
+      - -c
+      - |
+        grep -q 'listen 4007;' /etc/nginx/nginx.conf || sed -i 's/listen 5000;/listen 5000; listen 4007;/' /etc/nginx/nginx.conf
+        nginx && pnpm run pm2
+    ports: !override
+      - '127.0.0.1:4007:5000'
+    depends_on:
+      temporal:
+        condition: service_started
+
+  # Temporal holds the scheduled posts: it has to come back after a reboot, and
+  # its data has to survive the containers being recreated
+  temporal:
+    restart: always
+  temporal-postgresql:
+    restart: always
+    volumes: !override
+      - temporal-postgres-data:/var/lib/postgresql/data
+  temporal-elasticsearch:
+    restart: always
+    volumes: !override
+      - temporal-elasticsearch-data:/usr/share/elasticsearch/data
+
+  # Debugging only: docker compose --profile debug up -d
+  spotlight:
+    profiles: [debug]
+  temporal-ui:
+    profiles: [debug]
+  temporal-admin-tools:
+    profiles: [debug]
+
+volumes:
+  temporal-postgres-data:
+  temporal-elasticsearch-data:
